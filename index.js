@@ -473,6 +473,8 @@ export function createState() {
     slots: {},
     last: null,
     aux: { requests: 0, cost: 0, tokens: 0, byPurpose: {}, byPurposeRequests: {}, byPurposeTokens: {}, log: [] },
+    /** Auxiliary call buckets keyed by session, for per-chat attribution. */
+    auxSessions: {},
     backfill: { state: 'pending' },
     sessionReconcile: { state: 'pending' },
   }
@@ -806,6 +808,26 @@ export function sanitizeState(raw) {
       log,
     }
   }
+  if (isRecord(raw.auxSessions)) {
+    for (const [sessionId, bucket] of Object.entries(raw.auxSessions)) {
+      if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > 200) continue
+      const totals = sanitizeTotals(bucket)
+      if (totals.requests > 0) state.auxSessions[sessionId] = totals
+      if (Object.keys(state.auxSessions).length >= SESSION_LIMIT) break
+    }
+  } else if (isRecord(raw.aux) && Array.isArray(raw.aux.log)) {
+    // One-time migration: the surviving 25-entry log is the only source of
+    // historical session attribution; earlier auxiliary calls stay unassigned.
+    for (const entry of state.aux.log) {
+      if (typeof entry.sessionId !== 'string' || entry.sessionId === '') continue
+      const bucket = ensureBucket(state.auxSessions, entry.sessionId)
+      bucket.requests += 1
+      bucket.cost += entry.cost
+      bucket.inputTokens += entry.inputTokens
+      bucket.cacheReadTokens += entry.cacheReadTokens
+      bucket.outputTokens += entry.outputTokens
+    }
+  }
   return state
 }
 
@@ -909,6 +931,11 @@ export function pruneState(state, config, now) {
   if (isRecord(state.chatMeta)) {
     for (const key of Object.keys(state.chatMeta)) {
       if (state.sessions[key] === undefined) delete state.chatMeta[key]
+    }
+  }
+  if (isRecord(state.auxSessions)) {
+    for (const key of Object.keys(state.auxSessions)) {
+      if (state.sessions[key] === undefined) delete state.auxSessions[key]
     }
   }
   const slotEntries = Object.entries(state.slots)
@@ -1287,6 +1314,7 @@ function presentChats(state) {
   const titles = isRecord(state.titles) ? state.titles : {}
   const meta = isRecord(state.meta) ? state.meta : {}
   const chatMeta = isRecord(state.chatMeta) ? state.chatMeta : {}
+  const auxSessions = isRecord(state.auxSessions) ? state.auxSessions : {}
   const copyMix = (source) => {
     const out = {}
     if (!isRecord(source)) return out
@@ -1328,6 +1356,11 @@ function presentChats(state) {
       modelMix: copyMix(chatMeta[id]?.models),
       effortMix: copyMix(chatMeta[id]?.efforts),
     })
+    const aux = sanitizeTotals(auxSessions[id])
+    const row = rows.get(id)
+    row.auxRequests = aux.requests
+    row.auxCost = aux.cost
+    row.auxTokens = totalTokensOf(aux)
   }
   for (const [id, raw] of Object.entries(state.sessions)) {
     if (!isRecord(raw)) continue
@@ -1346,6 +1379,10 @@ function presentChats(state) {
     parent.lastTime = Math.max(parent.lastTime, finiteNumber(raw.lastTime) ?? 0)
     addMix(parent.modelMix, chatMeta[id]?.models)
     addMix(parent.effortMix, chatMeta[id]?.efforts)
+    const childAux = sanitizeTotals(auxSessions[id])
+    parent.auxRequests += childAux.requests
+    parent.auxCost += childAux.cost
+    parent.auxTokens += totalTokensOf(childAux)
   }
   return [...rows.values()]
     .map((row) => ({
@@ -1358,6 +1395,9 @@ function presentChats(state) {
       totalTokens: row.totalTokens,
       requests: row.requests,
       lastTime: row.lastTime,
+      auxRequests: Math.max(0, Math.floor(finiteNumber(row.auxRequests) ?? 0)),
+      auxCost: roundCost(row.auxCost),
+      auxTokens: Math.max(0, Math.floor(finiteNumber(row.auxTokens) ?? 0)),
       models: mixArray(row.modelMix, 'model'),
       efforts: mixArray(row.effortMix, 'effort'),
     }))
@@ -1508,6 +1548,12 @@ export function buildStats(state, config, now) {
     revision: state.revision,
     generatedAt: now,
     timezone: 'Asia/Shanghai',
+    reconcile: isRecord(state.reconcileNotice)
+      ? {
+        at: finiteNumber(state.reconcileNotice.at) ?? 0,
+        adjustments: Math.max(0, Math.floor(finiteNumber(state.reconcileNotice.adjustments) ?? 0)),
+      }
+      : null,
     period: buildSnapshot(state, config, now).period,
     kpis: {
       totalTokens: totalTokensOf(state.total),
@@ -1555,6 +1601,22 @@ export function buildStats(state, config, now) {
         outputTokens: entry.outputTokens,
         cost: roundCost(entry.cost),
       })) : [],
+      unassigned: (() => {
+        let requests = 0
+        let cost = 0
+        let tokens = 0
+        for (const bucket of Object.values(isRecord(state.auxSessions) ? state.auxSessions : {})) {
+          const totals = sanitizeTotals(bucket)
+          requests += totals.requests
+          cost += totals.cost
+          tokens += totalTokensOf(totals)
+        }
+        return {
+          requests: Math.max(0, (finiteNumber(state.aux?.requests) ?? 0) - requests),
+          cost: roundCost(Math.max(0, (nonNegative(state.aux?.cost) ?? 0) - cost)),
+          tokens: Math.max(0, (finiteNumber(state.aux?.tokens) ?? 0) - tokens),
+        }
+      })(),
     },
     pricing: {
       currency: 'CNY',
@@ -2019,6 +2081,9 @@ export function apply(ctx, rawConfig) {
     if (tokens <= 0) return
     const contribution = makeContribution({ usage, provider, model, time, config })
     applyContribution(contribution, 1, sessionId)
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      addToBucket(ensureBucket(state.auxSessions, sessionId), contribution, 1)
+    }
     state.aux = isRecord(state.aux) ? state.aux : { requests: 0, cost: 0, tokens: 0, byPurpose: {}, byPurposeRequests: {}, byPurposeTokens: {}, log: [] }
     state.aux.requests = (Math.max(0, Math.floor(finiteNumber(state.aux.requests) ?? 0)) + 1)
     state.aux.cost = (nonNegative(state.aux.cost) ?? 0) + contribution.cost
@@ -2194,6 +2259,54 @@ export function apply(ctx, rawConfig) {
     }
 
     /**
+     * Keep the four aggregate views in lockstep. Day repairs only touch days
+     * and the total, and rounding can drift per-day sums; remaining
+     * differences are folded into the largest bucket of that dimension (the
+     * session/model/day that dominates it) instead of leaving visible
+     * "my numbers don't add up" gaps in the stats page.
+     */
+    const reconcileAggregates = () => {
+      let adjustments = 0
+      for (const collection of [state.days, state.models, state.sessions]) {
+        if (!isRecord(collection)) continue
+        const entries = Object.entries(collection).filter(([, bucket]) => isRecord(bucket))
+        if (entries.length === 0) continue
+        let target = entries[0]
+        let bestScore = -1
+        for (const entry of entries) {
+          const bucket = entry[1]
+          const score = (finiteNumber(bucket.cost) ?? 0) * 1_000_000 + totalTokensOf(bucket)
+          if (score > bestScore) {
+            bestScore = score
+            target = entry
+          }
+        }
+        for (const field of BUCKET_FIELDS) {
+          const wanted = finiteNumber(state.total[field]) ?? 0
+          let sum = 0
+          for (const [, bucket] of entries) sum += finiteNumber(bucket[field]) ?? 0
+          const isCost = COST_FIELDS.includes(field) || COST_PART_FIELDS.includes(field)
+          let delta = wanted - sum
+          delta = isCost ? Math.round(delta * 100) / 100 : Math.round(delta)
+          if (delta === 0) continue
+          const bucket = target[1]
+          const current = finiteNumber(bucket[field]) ?? 0
+          bucket[field] = Math.max(0, isCost ? roundCost(current + delta) : Math.round(current + delta))
+          adjustments += 1
+        }
+      }
+      if (adjustments > 0) {
+        state.revision += 1
+        state.updatedAt = Date.now()
+        state.reconcileNotice = { at: Date.now(), adjustments }
+        markDirty()
+        console.warn(`[dsh-usage-meter] reconciled ${adjustments} aggregate difference(s) to the total`)
+      } else {
+        state.reconcileNotice = null
+      }
+    }
+
+    /**
      * Recompute the last two local days from session logs when the persisted
      * aggregate is short. A hot reload can leave a gap: events that settled
      * while no `session/event` listener existed never reached the state, and
@@ -2297,6 +2410,8 @@ export function apply(ctx, rawConfig) {
         void ensureTitles()
         void ensureChatMeta()
         void repairRecentDays()
+          .catch(() => {})
+          .then(() => reconcileAggregates())
       }
     })()
     return () => {

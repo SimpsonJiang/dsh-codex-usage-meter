@@ -70,6 +70,8 @@ window.__ModuleLoader__.load({
         'page.retry': '重试',
         'page.trackedSince': '统计自 {time}',
         'page.auxCalls': '含辅助模型调用 {count} 次（{cost}）',
+        'page.unassignedAux': '其中未归属会话 {count} 次（{cost}）',
+        'page.reconciled': '已自动对账 {count} 项',
 
         'turn.total': '本轮花费',
         'turn.hit': '输入（缓存命中）',
@@ -123,6 +125,8 @@ window.__ModuleLoader__.load({
         'chats.loading': '读取中…',
         'chats.breakdown': '花费明细',
         'chats.lastActive': '最后活跃',
+        'chats.auxIncluded': '其中辅助调用',
+        'chats.auxValue': '{count} 次 · {cost} · {tokens} Token',
         'chats.open': '打开聊天',
 
         'effort.off': '关闭',
@@ -167,6 +171,8 @@ window.__ModuleLoader__.load({
         'page.retry': 'Retry',
         'page.trackedSince': 'Tracked since {time}',
         'page.auxCalls': 'Includes {count} auxiliary model calls ({cost})',
+        'page.unassignedAux': 'Unassigned auxiliary calls: {count} ({cost})',
+        'page.reconciled': 'Auto-reconciled {count} differences',
 
         'turn.total': 'Turn cost',
         'turn.hit': 'Input (cache hit)',
@@ -220,6 +226,8 @@ window.__ModuleLoader__.load({
         'chats.loading': 'Loading…',
         'chats.breakdown': 'Cost breakdown',
         'chats.lastActive': 'Last active',
+        'chats.auxIncluded': 'Auxiliary calls included',
+        'chats.auxValue': '{count} calls · {cost} · {tokens} tokens',
         'chats.open': 'Open chat',
 
         'effort.off': 'Off',
@@ -227,9 +235,6 @@ window.__ModuleLoader__.load({
         'effort.high': 'High',
         'effort.max': 'Max',
         'effort.default': 'Default',
-        'chats.breakdown': 'Cost breakdown',
-        'chats.lastActive': 'Last active',
-        'chats.open': 'Open chat',
 
         'backfill.done': 'History backfill complete: {sessions} sessions',
         'backfill.partial': 'History backfill partially complete: {sessions} sessions (truncated)',
@@ -1303,6 +1308,16 @@ window.__ModuleLoader__.load({
                       },
                         h('span', { className: 'dum-chats__mixLabel' }, label),
                         h('span', { className: 'dum-chats__mixAmount' }, value))))),
+                  numberOrZero(chat.auxRequests) > 0
+                    ? h('div', { className: 'dum-chats__detailRow' },
+                      h('span', { className: 'dum-chats__detailLabel' }, t('chats.auxIncluded')),
+                      h('span', { className: 'dum-chats__detailValue' },
+                        t('chats.auxValue', {
+                          count: numberOrZero(chat.auxRequests),
+                          cost: formatCny(chat.auxCost),
+                          tokens: formatCompact(chat.auxTokens),
+                        })))
+                    : null,
                   h('div', { className: 'dum-chats__detailRow' },
                     h('span', { className: 'dum-chats__detailLabel' }, t('chats.lastActive')),
                     h('span', { className: 'dum-chats__detailValue' }, formatDateTime(chat.lastTime))),
@@ -1389,6 +1404,8 @@ window.__ModuleLoader__.load({
         const chats = Array.isArray(data.chats) ? data.chats : []
         const auxCalls = data.auxCalls ?? {}
         const auxCount = numberOrZero(auxCalls.requests)
+        const auxUnassigned = auxCalls.unassigned ?? {}
+        const reconcile = data.reconcile ?? null
         body = h(
           React.Fragment,
           null,
@@ -1425,6 +1442,17 @@ window.__ModuleLoader__.load({
             auxCount > 0 ? h('span', null, '·') : null,
             auxCount > 0
               ? h('span', null, t('page.auxCalls', { count: auxCount, cost: formatCny(auxCalls.cost) }))
+              : null,
+            numberOrZero(auxUnassigned.requests) > 0 ? h('span', null, '·') : null,
+            numberOrZero(auxUnassigned.requests) > 0
+              ? h('span', null, t('page.unassignedAux', {
+                count: numberOrZero(auxUnassigned.requests),
+                cost: formatCny(auxUnassigned.cost),
+              }))
+              : null,
+            reconcile !== null && numberOrZero(reconcile.adjustments) > 0 ? h('span', null, '·') : null,
+            reconcile !== null && numberOrZero(reconcile.adjustments) > 0
+              ? h('span', null, t('page.reconciled', { count: numberOrZero(reconcile.adjustments) }))
               : null),
         )
       }

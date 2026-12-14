@@ -421,13 +421,24 @@ function buildStatsPayload() {
       { model: 'deepseek-v4-pro', cost: 2.95, peakCost: 1, offCost: 1.95, requests: 100, totalTokens: 60_000_000, estimated: false },
     ],
     chats: [
-      { id: 'session-a', title: 'LeJEPAs', cost: 24.69, cacheHitCost: 20, cacheMissCost: 2.69, outputCost: 2, totalTokens: 120_000_000, requests: 400, lastTime: Date.now() - 3_600_000, models: [{ model: 'deepseek-flash', tokens: 900 }, { model: 'deepseek-v4-pro', tokens: 100 }], efforts: [{ effort: 'max', tokens: 900 }, { effort: 'high', tokens: 100 }] },
+      { id: 'session-a', title: 'LeJEPAs', cost: 24.69, cacheHitCost: 20, cacheMissCost: 2.69, outputCost: 2, totalTokens: 120_000_000, requests: 400, lastTime: Date.now() - 3_600_000, auxRequests: 5, auxCost: 0.42, auxTokens: 2_000_000, models: [{ model: 'deepseek-flash', tokens: 900 }, { model: 'deepseek-v4-pro', tokens: 100 }], efforts: [{ effort: 'max', tokens: 900 }, { effort: 'high', tokens: 100 }] },
       { id: 'session-b', title: '解释 DreamerV3', cost: 12.35, cacheHitCost: 10, cacheMissCost: 1.35, outputCost: 1, totalTokens: 60_000_000, requests: 200, lastTime: Date.now() - 7_200_000 },
       { id: 'session-c', title: '排查 A100 TensorBoard 连接报错', cost: 6.17, cacheHitCost: 5, cacheMissCost: 0.67, outputCost: 0.5, totalTokens: 30_000_000, requests: 100, lastTime: Date.now() - 10_800_000 },
       { id: 'session-d', title: '查找 ResNet identity 通路改进', cost: 4.94, cacheHitCost: 4, cacheMissCost: 0.44, outputCost: 0.5, totalTokens: 24_000_000, requests: 80, lastTime: Date.now() - 14_400_000 },
       { id: 'session-e', title: '求二维坐标系中的 BRA', cost: 3.09, cacheHitCost: 2.5, cacheMissCost: 0.29, outputCost: 0.3, totalTokens: 15_000_000, requests: 50, lastTime: Date.now() - 18_000_000 },
       { id: 'session-f', title: '第六个聊天', cost: 2.47, cacheHitCost: 2, cacheMissCost: 0.17, outputCost: 0.3, totalTokens: 12_000_000, requests: 40, lastTime: Date.now() - 21_600_000 },
     ],
+    auxCalls: {
+      requests: 12,
+      cost: 0.84,
+      tokens: 3_600_000,
+      byPurpose: { 'auto-review': 0.8, title: 0.04 },
+      byPurposeRequests: { 'auto-review': 10, title: 2 },
+      byPurposeTokens: { 'auto-review': 3_500_000, title: 100_000 },
+      unassigned: { requests: 3, cost: 0.12, tokens: 100_000 },
+      recent: [],
+    },
+    reconcile: { at: Date.now(), adjustments: 3 },
     pricing: { currency: 'CNY', unit: '1M tokens', source: 'DeepSeek official pricing', models: {} },
   }
 }
@@ -501,6 +512,11 @@ assert.equal(expandedText.includes('模型'), true, 'expanded chat lists the mod
 assert.equal(expandedText.includes('deepseek-flash 90.00%'), true)
 assert.equal(expandedText.includes('强度'), true, 'expanded chat lists the reasoning effort')
 assert.equal(expandedText.includes('最高 90.00%'), true)
+assert.equal(expandedText.includes('其中辅助调用'), true, 'the expanded chat attributes its auxiliary calls')
+assert.equal(expandedText.includes('5 次'), true)
+assert.equal(expandedText.includes('¥0.42'), true)
+assert.equal(pageText.includes('其中未归属会话 3 次'), true, 'unassigned auxiliary calls are called out')
+assert.equal(pageText.includes('已自动对账 3 项'), true, 'an aggregate reconciliation notice is shown')
 const openChat = findAll(pageTree, (element) => element.props.className === 'dum-chats__open')[0]
 assert.notEqual(openChat, undefined)
 openChat.props.onClick()

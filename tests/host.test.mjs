@@ -881,12 +881,32 @@ await test('bills purposeful llm/stream calls without double counting the agent 
   assert.equal(statsPayload.auxCalls.byPurpose['auto-review'] !== undefined, true)
   assert.equal(statsPayload.auxCalls.byPurposeRequests['auto-review'], 1)
   assert.equal(statsPayload.auxCalls.byPurposeTokens['auto-review'] > 0, true)
+  const auxChat = statsPayload.chats.find((chat) => chat.id === 'aux-session')
+  assert.notEqual(auxChat, undefined)
+  assert.equal(auxChat.auxRequests, 1, 'auxiliary calls are attributed to the chat that made them')
+  assert.equal(Math.abs(auxChat.auxCost - expectedAuxCost) <= 0.02, true)
+  assert.equal(auxChat.auxTokens, auxUsage.inputTokens + auxUsage.cacheReadTokens + auxUsage.outputTokens)
+  assert.equal(statsPayload.auxCalls.unassigned.requests, 0)
   assert.equal(statsPayload.auxCalls.recent.length, 1)
   assert.equal(statsPayload.auxCalls.recent[0].purpose, 'auto-review')
   assert.equal(statsPayload.auxCalls.recent[0].sessionId, 'aux-session')
   await sleep(700)
   const saved = JSON.parse(await readFile(join(dir, 'plugin-data', 'dsh-usage-meter', 'usage.json'), 'utf8'))
   assert.equal(saved.aux.requests, 1)
+})
+
+await test('auxiliary calls without a session are reported as unassigned', async () => {
+  await useFreshProfile()
+  const { callLlmStream, stats } = await mount({}, { backfill: false })
+  await callLlmStream(
+    { provider: 'deepseek-official', model: 'deepseek-flash', purpose: 'composer-prediction' },
+    [{ type: 'usage', usage: { inputTokens: 100_000, outputTokens: 1_000 } }, { type: 'finish' }],
+  )
+  const payload = stats()
+  assert.equal(payload.auxCalls.requests, 1)
+  assert.equal(payload.auxCalls.unassigned.requests, 1)
+  assert.equal(payload.auxCalls.unassigned.tokens, 101_000)
+  assert.equal(payload.chats.length, 0, 'an unattributed auxiliary call does not create a fake chat')
 })
 
 // ---------------------------------------------------------------------------
