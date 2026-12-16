@@ -16,8 +16,29 @@ import vm from 'node:vm'
 const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
 
 let loaded
+function makeLocalStorage() {
+  const values = new Map()
+  return {
+    get length() {
+      return values.size
+    },
+    key(index) {
+      return index >= 0 && index < values.size ? [...values.keys()][index] : null
+    },
+    getItem(key) {
+      return values.has(String(key)) ? values.get(String(key)) : null
+    },
+    setItem(key, value) {
+      values.set(String(key), String(value))
+    },
+    removeItem(key) {
+      values.delete(String(key))
+    },
+  }
+}
 const sandbox = {
   window: { __ModuleLoader__: { load(spec) { loaded = spec } } },
+  localStorage: makeLocalStorage(),
   document: {
     baseURI: 'http://127.0.0.1:59983/',
     visibilityState: 'visible',
@@ -421,7 +442,7 @@ function buildStatsPayload() {
       { model: 'deepseek-v4-pro', cost: 2.95, peakCost: 1, offCost: 1.95, requests: 100, totalTokens: 60_000_000, estimated: false },
     ],
     chats: [
-      { id: 'session-a', title: 'LeJEPAs', cost: 24.69, cacheHitCost: 20, cacheMissCost: 2.69, outputCost: 2, totalTokens: 120_000_000, requests: 400, lastTime: Date.now() - 3_600_000, auxRequests: 5, auxCost: 0.42, auxTokens: 2_000_000, models: [{ model: 'deepseek-flash', tokens: 900 }, { model: 'deepseek-v4-pro', tokens: 100 }], efforts: [{ effort: 'max', tokens: 900 }, { effort: 'high', tokens: 100 }] },
+      { id: 'session-a', title: 'LeJEPAs', cost: 24.69, cacheHitCost: 20, cacheMissCost: 2.69, outputCost: 2, totalTokens: 120_000_000, requests: 400, lastTime: Date.now() - 3_600_000, auxRequests: 5, auxCost: 0.42, auxTokens: 2_000_000, toolCost: 0.03, toolCalls: 2, toolRequests: 2, toolSearch: { calls: 1, requests: 1, cost: 0.01 }, toolFetch: { calls: 1, requests: 1, cost: 0.02 }, models: [{ model: 'deepseek-flash', tokens: 900 }, { model: 'deepseek-v4-pro', tokens: 100 }], efforts: [{ effort: 'max', tokens: 900 }, { effort: 'high', tokens: 100 }] },
       { id: 'session-b', title: '解释 DreamerV3', cost: 12.35, cacheHitCost: 10, cacheMissCost: 1.35, outputCost: 1, totalTokens: 60_000_000, requests: 200, lastTime: Date.now() - 7_200_000 },
       { id: 'session-c', title: '排查 A100 TensorBoard 连接报错', cost: 6.17, cacheHitCost: 5, cacheMissCost: 0.67, outputCost: 0.5, totalTokens: 30_000_000, requests: 100, lastTime: Date.now() - 10_800_000 },
       { id: 'session-d', title: '查找 ResNet identity 通路改进', cost: 4.94, cacheHitCost: 4, cacheMissCost: 0.44, outputCost: 0.5, totalTokens: 24_000_000, requests: 80, lastTime: Date.now() - 14_400_000 },
@@ -437,6 +458,12 @@ function buildStatsPayload() {
       byPurposeTokens: { 'auto-review': 3_500_000, title: 100_000 },
       unassigned: { requests: 3, cost: 0.12, tokens: 100_000 },
       recent: [],
+    },
+    webTools: {
+      search: { calls: 3, requests: 5, cost: 0.03 },
+      fetch: { calls: 2, requests: 2, cost: 0.01 },
+      total: { calls: 5, requests: 7, cost: 0.04 },
+      pricePerThousand: 5,
     },
     reconcile: { at: Date.now(), adjustments: 3 },
     pricing: { currency: 'CNY', unit: '1M tokens', source: 'DeepSeek official pricing', models: {} },
@@ -515,8 +542,31 @@ assert.equal(expandedText.includes('最高 90.00%'), true)
 assert.equal(expandedText.includes('其中辅助调用'), true, 'the expanded chat attributes its auxiliary calls')
 assert.equal(expandedText.includes('5 次'), true)
 assert.equal(expandedText.includes('¥0.42'), true)
+assert.equal(expandedText.includes('其中联网搜索'), true, 'the expanded chat shows web search separately')
+assert.equal(expandedText.includes('其中联网抓取'), true, 'the expanded chat shows web fetch separately')
 assert.equal(pageText.includes('其中未归属会话 3 次'), true, 'unassigned auxiliary calls are called out')
 assert.equal(pageText.includes('已自动对账 3 项'), true, 'an aggregate reconciliation notice is shown')
+assert.equal(pageText.includes('联网工具'), true, 'web tool request fees are shown separately')
+assert.equal(pageText.includes('搜索 API'), true)
+assert.equal(pageText.includes('5 次计费请求'), true)
+assert.equal(pageText.includes('工具费用合计 ¥0.04'), true)
+const cacheSwitch = findAll(pageTree, (element) => element.props.role === 'switch')[0]
+assert.notEqual(cacheSwitch, undefined, 'the local-cache switch sits at the bottom of the stats page')
+assert.equal(cacheSwitch.props['aria-checked'], true)
+assert.equal(pageText.includes('本地缓存'), true)
+assert.equal(pageText.includes('已开启'), true)
+sandbox.localStorage.setItem('dsh-usage-meter:turns:session-a', '{"at":1,"data":{"turns":[],"messages":{}}}')
+cacheSwitch.props.onClick()
+pageTree = render(React.createElement(pageComponent, pageProps))
+assert.equal(textOf(pageTree).includes('已关闭'), true)
+assert.equal(sandbox.localStorage.getItem('dsh-usage-meter:turns:session-a'), null, 'turning it off clears stored turn costs')
+assert.equal(sandbox.localStorage.getItem('dsh-usage-meter:turn-cache-enabled'), '0')
+const cacheSwitchOff = findAll(pageTree, (element) => element.props.role === 'switch')[0]
+assert.equal(cacheSwitchOff.props['aria-checked'], false)
+cacheSwitchOff.props.onClick()
+pageTree = render(React.createElement(pageComponent, pageProps))
+assert.equal(findAll(pageTree, (element) => element.props.role === 'switch')[0].props['aria-checked'], true)
+assert.equal(sandbox.localStorage.getItem('dsh-usage-meter:turn-cache-enabled'), '1')
 const openChat = findAll(pageTree, (element) => element.props.className === 'dum-chats__open')[0]
 assert.notEqual(openChat, undefined)
 openChat.props.onClick()

@@ -24,6 +24,7 @@ const {
   createState,
   foldSessionChatMeta,
   foldDayTotals,
+  foldWebToolUsage,
   foldSessionTotals,
   foldTurnCosts,
   isPeak,
@@ -633,8 +634,16 @@ await test('turns route serves per-turn costs for one session', async () => {
     requestHeaderEvent({ time: at, seq: 1 }),
     messageEvent({ turn: 1, step: 1, time: at, usage: { inputTokens: 1_000_000, outputTokens: 0 }, messageId: 'm1', seq: 2 }),
     messageEvent({ turn: 2, step: 1, time: at + 1_000, usage: { inputTokens: 2_000_000, outputTokens: 0 }, messageId: 'm2', seq: 3 }),
+    { type: 'tool/call', seq: 4, time: at + 500, data: { turn: 1, step: 1, callId: 's1', name: 'web_search', arguments: JSON.stringify({ queries: ['a', 'b', 'c'] }) } },
+    { type: 'tool/result', seq: 5, time: at + 600, data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 's1', isError: false }, meta: { sources: [{ url: 'https://a.test' }] } } },
   ]
   const services = {
+    web: {
+      config: {
+        searchProvider: { get: () => 'deepseek-search-api' },
+        fetchProvider: { get: () => 'deepseek-fetch-api' },
+      },
+    },
     sessionQuery: {
       async readSession() {
         return { session: { id: 'session-x' }, inheritedEventCount: 0, events }
@@ -647,7 +656,11 @@ await test('turns route serves per-turn costs for one session', async () => {
   assert.equal(result.payload.ok, true)
   assert.equal(result.payload.session, 'session-x')
   assert.deepEqual(result.payload.turns.map((entry) => entry.turn), [1, 2])
-  assert.equal(result.payload.turns[0].cost, roundCost(rate))
+  assert.equal(result.payload.turns[0].cost, roundCost(rate + 0.015))
+  assert.equal(result.payload.turns[0].toolCost, 0.02)
+  assert.equal(result.payload.turns[0].toolSearchRequests, 3)
+  assert.equal(result.payload.turns[0].toolSearchCost, 0.02)
+  assert.equal(result.payload.turns[0].toolFetchRequests, 0)
   assert.equal(result.payload.turns[0].cacheMissCost, roundCost(rate))
   assert.equal(result.payload.turns[0].cacheHitCost, 0)
   assert.equal(result.payload.turns[0].outputCost, 0)
@@ -656,6 +669,35 @@ await test('turns route serves per-turn costs for one session', async () => {
   assert.equal(result.payload.messages.m2, 2)
   const invalid = await callRouteAsync(mounted.turnsRoute, { url: '/dsh-usage-meter/turns?session=bad%2Fid' })
   assert.equal(invalid.status, 400)
+})
+
+await test('coalesces concurrent turn-cost folds and reuses the cache', async () => {
+  await useFreshProfile()
+  const at = Date.now() - 60_000
+  let reads = 0
+  const events = [
+    requestHeaderEvent({ time: at, seq: 1 }),
+    messageEvent({ turn: 1, step: 1, time: at, usage: { inputTokens: 1_000_000, outputTokens: 0 }, messageId: 'm1', seq: 2 }),
+  ]
+  const services = {
+    sessionQuery: {
+      async readSession() {
+        reads += 1
+        await sleep(30)
+        return { session: { id: 'long-session' }, inheritedEventCount: 0, events }
+      },
+    },
+  }
+  const mounted = await mount(services, { backfill: false })
+  const results = await Promise.all(Array.from({ length: 8 }, () => callRouteAsync(
+    mounted.turnsRoute,
+    { url: '/dsh-usage-meter/turns?session=long-session' },
+  )))
+  for (const result of results) assert.equal(result.status, 200)
+  assert.equal(reads, 1, 'eight chips share one log fold')
+  const again = await callRouteAsync(mounted.turnsRoute, { url: '/dsh-usage-meter/turns?session=long-session' })
+  assert.equal(again.status, 200)
+  assert.equal(reads, 1, 'the folded turns remain cached')
 })
 
 await test('stats ranks chats by cost and folds durable titles', async () => {
@@ -737,6 +779,71 @@ await test('chat meta folds the token mix by model and reasoning effort', () => 
     messageEvent({ turn: 1, step: 1, time: at, seq: 1, usage: { inputTokens: 500, outputTokens: 0 } }),
   ], 0)
   assert.deepEqual(withoutHeader.efforts, [{ effort: 'default', tokens: 500 }])
+})
+
+await test('adds web tool fees to a turn cost', () => {
+  const config = resolveConfig({})
+  const at = Date.now() - 60_000
+  const rate = flashInputRate(at)
+  const events = [
+    { type: 'tool/call', seq: 1, time: at, data: { turn: 1, step: 1, callId: 's1', name: 'web_search', arguments: JSON.stringify({ queries: ['a', 'b', 'c'] }) } },
+    { type: 'tool/result', seq: 2, time: at + 100, data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 's1', isError: false }, meta: { sources: [{ url: 'https://a.test' }] } } },
+    messageEvent({ turn: 1, step: 1, time: at + 200, seq: 3, usage: { inputTokens: 1_000_000, outputTokens: 0 } }),
+  ]
+  const folded = foldTurnCosts(events, 0, config, undefined, { searchApi: true, fetchApi: true })
+  assert.equal(folded.turns.length, 1)
+  assert.equal(folded.turns[0].toolCost, 0.02)
+  assert.equal(folded.turns[0].cost, roundCost(rate + 0.015))
+})
+
+await test('folds billable web_search and web_fetch requests', () => {
+  const at = 1_800_000_000_000
+  const searchCall = {
+    type: 'tool/call', seq: 1, time: at,
+    data: { turn: 1, step: 1, callId: 's1', name: 'web_search', arguments: JSON.stringify({ queries: ['a', 'b'] }) },
+  }
+  const searchResult = {
+    type: 'tool/result', seq: 2, time: at + 1_000,
+    data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 's1', isError: false }, meta: { sources: [{ url: 'https://a.test' }] } },
+  }
+  const messagesCall = {
+    type: 'tool/call', seq: 3, time: at + 2_000,
+    data: { turn: 1, step: 2, callId: 's2', name: 'web_search', arguments: JSON.stringify({ queries: ['c'] }) },
+  }
+  const messagesRequest = { type: 'web/deepseek-search-llm-request', seq: 4, time: at + 2_100, data: {} }
+  const messagesResult = {
+    type: 'tool/result', seq: 5, time: at + 2_200,
+    data: { turn: 1, step: 2, message: { role: 'tool', toolCallId: 's2', isError: false }, meta: { sources: [{ url: 'https://b.test' }] } },
+  }
+  const fetchCall = {
+    type: 'tool/call', seq: 6, time: at + 3_000,
+    data: { turn: 1, step: 3, callId: 'f1', name: 'web_fetch', arguments: JSON.stringify({ url: 'https://c.test' }) },
+  }
+  const fetchResult = {
+    type: 'tool/result', seq: 7, time: at + 3_500,
+    data: { turn: 1, step: 3, message: { role: 'tool', toolCallId: 'f1', isError: false }, meta: { url: 'https://c.test', statusCode: 200, truncated: false } },
+  }
+  const fetchFailed = {
+    type: 'tool/result', seq: 9, time: at + 3_600,
+    data: { turn: 1, step: 4, message: { role: 'tool', toolCallId: 'f2', isError: false }, meta: { url: 'https://d.test', statusCode: 404, truncated: false } },
+  }
+  const fetchFailedCall = {
+    type: 'tool/call', seq: 8, time: at + 3_550,
+    data: { turn: 1, step: 4, callId: 'f2', name: 'web_fetch', arguments: '{"url":"https://d.test"}' },
+  }
+  const events = [
+    searchCall, searchResult, messagesCall, messagesRequest, messagesResult,
+    fetchCall, fetchResult, fetchFailedCall, fetchFailed,
+  ]
+  const entries = foldWebToolUsage(events, 0, { searchApi: true, fetchApi: true })
+  assert.equal(entries.length, 4, 'one entry per matched tool result')
+  assert.equal(entries.find((entry) => entry.seq === 2).requests, 2, 'each search query is one request')
+  assert.equal(entries.find((entry) => entry.seq === 2).cost, 0.01)
+  assert.equal(entries.find((entry) => entry.seq === 5).requests, 0, 'Messages search carries no per-request fee')
+  assert.equal(entries.find((entry) => entry.seq === 7).requests, 1, 'a successful Fetch API call is one request')
+  assert.equal(entries.find((entry) => entry.seq === 9).requests, 0, 'a failed fetch is not billed')
+  const noFetchApi = foldWebToolUsage(events, 0, { searchApi: true, fetchApi: false })
+  assert.equal(noFetchApi.find((entry) => entry.seq === 7).requests, 0)
 })
 
 await test('folds only the calls inside one local-day window', () => {
@@ -907,6 +1014,45 @@ await test('auxiliary calls without a session are reported as unassigned', async
   assert.equal(payload.auxCalls.unassigned.requests, 1)
   assert.equal(payload.auxCalls.unassigned.tokens, 101_000)
   assert.equal(payload.chats.length, 0, 'an unattributed auxiliary call does not create a fake chat')
+})
+
+await test('counts live web_search and web_fetch requests from tool events', async () => {
+  await useFreshProfile()
+  const web = {
+    config: {
+      searchProvider: { get: () => 'deepseek-search-api' },
+      fetchProvider: { get: () => 'deepseek-fetch-api' },
+    },
+  }
+  const { emit, stats, summary } = await mount({ web }, { backfill: false })
+  const at = Date.now() - 10_000
+  const session = { id: 'web-session' }
+  emit(session, { type: 'tool/call', seq: 1, time: at, data: { turn: 1, step: 1, callId: 's1', name: 'web_search', arguments: '{"queries":["a","b"]}' } })
+  emit(session, { type: 'tool/result', seq: 2, time: at + 100, data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 's1', isError: false }, meta: { sources: [{ url: 'https://a.test' }] } } })
+  emit(session, { type: 'tool/call', seq: 3, time: at + 200, data: { turn: 1, step: 2, callId: 'f1', name: 'web_fetch', arguments: '{"url":"https://b.test"}' } })
+  emit(session, { type: 'tool/result', seq: 4, time: at + 300, data: { turn: 1, step: 2, message: { role: 'tool', toolCallId: 'f1', isError: false }, meta: { url: 'https://b.test', statusCode: 200 } } })
+  const payload = stats()
+  assert.equal(payload.webTools.search.calls, 1)
+  assert.equal(payload.webTools.search.requests, 2)
+  assert.equal(Math.abs(payload.webTools.search.cost - 0.01) < 1e-9, true)
+  assert.equal(payload.webTools.fetch.calls, 1)
+  assert.equal(payload.webTools.fetch.requests, 1)
+  assert.equal(payload.webTools.total.requests, 3)
+  assert.equal(payload.kpis.totalCost, 0.02, 'the KPI total includes the web tool fees')
+  const webChat = payload.chats.find((chat) => chat.id === 'web-session')
+  assert.notEqual(webChat, undefined)
+  assert.equal(webChat.cost, 0.02, 'the chat ranking cost includes the web tool fees')
+  assert.equal(webChat.toolCalls, 2)
+  assert.equal(webChat.toolRequests, 3)
+  assert.equal(webChat.toolCost, 0.02)
+  const webSummary = summary('?session=web-session')
+  assert.equal(webSummary.session.cost, 0.02, 'the status-bar session total includes web tool fees')
+  assert.equal(webSummary.session.toolCost, 0.02)
+  assert.equal(webSummary.session.webTools.search.requests, 2)
+  assert.equal(webSummary.session.webTools.fetch.requests, 1)
+  assert.equal(webSummary.today.cost, 0.02, 'today and the heatmap cost include web tool fees')
+  assert.equal(webChat.toolSearch.requests, 2)
+  assert.equal(webChat.toolFetch.requests, 1)
 })
 
 // ---------------------------------------------------------------------------

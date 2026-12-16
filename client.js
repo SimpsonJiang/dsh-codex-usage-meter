@@ -52,6 +52,9 @@ window.__ModuleLoader__.load({
 
         'bar.label': '本会话',
         'bar.totalCost': '总花费',
+        'bar.toolCost': '联网工具',
+        'bar.tipToolSearch': '联网搜索 {cost} · {requests} 次请求',
+        'bar.tipToolFetch': '联网抓取 {cost} · {requests} 次请求',
         'bar.hitCost': '输入（缓存命中）',
         'bar.missCost': '输入（缓存未命中）',
         'bar.outputCost': '输出',
@@ -66,6 +69,10 @@ window.__ModuleLoader__.load({
         'page.refresh': '刷新',
         'page.refreshing': '刷新中…',
         'page.updated': '更新于 {time}',
+        'page.cacheTitle': '本地缓存',
+        'page.cacheDesc': '将每轮费用的计算结果存入此浏览器的 localStorage，打开长对话时先用缓存立即显示，再在后台刷新。关闭后会清除已存的缓存（内存缓存仍会保留）。',
+        'page.cacheOn': '已开启',
+        'page.cacheOff': '已关闭',
         'page.loading': '正在读取用量数据…',
         'page.retry': '重试',
         'page.trackedSince': '统计自 {time}',
@@ -77,6 +84,9 @@ window.__ModuleLoader__.load({
         'turn.hit': '输入（缓存命中）',
         'turn.miss': '输入（缓存未命中）',
         'turn.output': '输出',
+        'turn.toolSearch': '联网搜索',
+        'turn.toolFetch': '联网抓取',
+        'turn.toolValue': '{cost} · {requests} 次请求',
         'turn.popover': '本轮花费明细',
 
         'kpi.totalTokens': '累计 Token 数',
@@ -112,6 +122,16 @@ window.__ModuleLoader__.load({
         'models.estimated': '估算',
         'models.empty': '暂无模型数据',
 
+        'webTools.title': '联网工具',
+        'webTools.search': '搜索 API',
+        'webTools.fetch': '抓取 API',
+        'webTools.calls': '{count} 次调用',
+        'webTools.requests': '{count} 次计费请求',
+        'webTools.cost': '费用',
+        'webTools.total': '工具费用合计 {cost}',
+        'webTools.note': '按 DeepSeek Search / Fetch API 每千次成功请求 ¥5 估算；经 Messages 搜索或本地 HTTP 抓取不计请求费。工具费用已计入累计费用、每日费用、聊天排行、状态栏与每轮花费。',
+        'webTools.empty': '还没有联网工具调用',
+
         'chats.title': '聊天用量排行',
         'chats.chat': '聊天',
         'chats.cost': '花费',
@@ -127,6 +147,9 @@ window.__ModuleLoader__.load({
         'chats.lastActive': '最后活跃',
         'chats.auxIncluded': '其中辅助调用',
         'chats.auxValue': '{count} 次 · {cost} · {tokens} Token',
+        'chats.toolSearch': '其中联网搜索',
+        'chats.toolFetch': '其中联网抓取',
+        'chats.toolValue': '{calls} 次调用 · {requests} 次计费请求 · {cost}',
         'chats.open': '打开聊天',
 
         'effort.off': '关闭',
@@ -153,6 +176,9 @@ window.__ModuleLoader__.load({
 
         'bar.label': 'This session',
         'bar.totalCost': 'Total',
+        'bar.toolCost': 'Web tools',
+        'bar.tipToolSearch': 'Web search {cost} · {requests} requests',
+        'bar.tipToolFetch': 'Web fetch {cost} · {requests} requests',
         'bar.hitCost': 'Input (cache hit)',
         'bar.missCost': 'Input (cache miss)',
         'bar.outputCost': 'Output',
@@ -167,6 +193,10 @@ window.__ModuleLoader__.load({
         'page.refresh': 'Refresh',
         'page.refreshing': 'Refreshing…',
         'page.updated': 'Updated {time}',
+        'page.cacheTitle': 'Local cache',
+        'page.cacheDesc': 'Keep folded per-turn cost results in this browser’s localStorage so long chats show them immediately while refreshing in the background. Turning this off clears the stored cache (the in-memory cache is kept).',
+        'page.cacheOn': 'On',
+        'page.cacheOff': 'Off',
         'page.loading': 'Reading usage data…',
         'page.retry': 'Retry',
         'page.trackedSince': 'Tracked since {time}',
@@ -178,6 +208,9 @@ window.__ModuleLoader__.load({
         'turn.hit': 'Input (cache hit)',
         'turn.miss': 'Input (cache miss)',
         'turn.output': 'Output',
+        'turn.toolSearch': 'Web search',
+        'turn.toolFetch': 'Web fetch',
+        'turn.toolValue': '{cost} · {requests} requests',
         'turn.popover': 'Turn cost breakdown',
 
         'kpi.totalTokens': 'Total tokens',
@@ -213,6 +246,16 @@ window.__ModuleLoader__.load({
         'models.estimated': 'est.',
         'models.empty': 'No model data yet',
 
+        'webTools.title': 'Web tools',
+        'webTools.search': 'Search API',
+        'webTools.fetch': 'Fetch API',
+        'webTools.calls': '{count} calls',
+        'webTools.requests': '{count} billed requests',
+        'webTools.cost': 'Cost',
+        'webTools.total': 'Tool fees total {cost}',
+        'webTools.note': 'Estimated at DeepSeek Search / Fetch API pricing: CNY 5 per 1,000 successful requests. Messages search and local HTTP fetches carry no per-request fee. Included in total cost, daily cost, chat ranking, status bar and per-turn cost.',
+        'webTools.empty': 'No web tool calls yet',
+
         'chats.title': 'Chat usage ranking',
         'chats.chat': 'Chat',
         'chats.cost': 'Cost',
@@ -228,6 +271,9 @@ window.__ModuleLoader__.load({
         'chats.lastActive': 'Last active',
         'chats.auxIncluded': 'Auxiliary calls included',
         'chats.auxValue': '{count} calls · {cost} · {tokens} tokens',
+        'chats.toolSearch': 'Web search included',
+        'chats.toolFetch': 'Web fetch included',
+        'chats.toolValue': '{calls} calls · {requests} billed requests · {cost}',
         'chats.open': 'Open chat',
 
         'effort.off': 'Off',
@@ -283,6 +329,18 @@ window.__ModuleLoader__.load({
       '.dum-page__state{padding:64px 0;text-align:center;font-size:13px;color:var(--dsw-alias-label-secondary,#5c5c5c)}',
       '.dum-page__note{margin:0;font-size:12px;line-height:20px;color:var(--dum-tertiary,#8a8a8a);',
       'display:flex;gap:8px;flex-wrap:wrap;align-items:center}',
+      '.dum-cache{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 18px}',
+      '.dum-cache__title{margin:0;font-size:14px;font-weight:600;line-height:22px}',
+      '.dum-cache__desc{margin:3px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#5c5c5c)}',
+      '.dum-cache__control{display:flex;align-items:center;gap:8px;flex:none}',
+      '.dum-cache__state{font-size:12px;color:var(--dum-tertiary,#8a8a8a)}',
+      '.dum-switch{position:relative;box-sizing:border-box;width:38px;height:22px;border:0;border-radius:999px;padding:0;',
+      'background:var(--dsw-alias-border-l2,#c9c9c9);cursor:pointer;transition:background .15s ease}',
+      '.dum-switch::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;',
+      'background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s ease}',
+      '.dum-switch[aria-checked="true"]{background:var(--dsw-alias-accent,#4f6ef7)}',
+      '.dum-switch[aria-checked="true"]::after{transform:translateX(16px)}',
+      '.dum-switch:focus-visible{outline:2px solid var(--dsw-alias-accent,#4f6ef7);outline-offset:2px}',
 
       // -- generic card ----------------------------------------------------
       '.dum-card{box-sizing:border-box;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1,#fff));',
@@ -291,6 +349,14 @@ window.__ModuleLoader__.load({
       '.dum-card__head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 18px 0}',
       '.dum-card__title{margin:0;font-size:15px;font-weight:600;line-height:24px}',
       '.dum-card__controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+      '.dum-card__meta{font-size:12px;color:var(--dum-tertiary,#8a8a8a);font-variant-numeric:tabular-nums}',
+      '.dum-card__note{margin:0;padding:6px 18px 12px;font-size:12px;line-height:18px;color:var(--dum-tertiary,#8a8a8a)}',
+      '.dum-webtools__table{padding:0 18px 2px}',
+      '.dum-webtools__row{display:grid;grid-template-columns:120px minmax(0,1fr) minmax(0,1fr) 84px;',
+      'gap:12px;align-items:center;padding:6px 0;border-top:1px solid var(--dsw-alias-border-l1,#ececec);font-size:12px}',
+      '.dum-webtools__meta{color:var(--dsw-alias-label-secondary,#5c5c5c)}',
+      '.dum-webtools__cost{text-align:right;font-variant-numeric:tabular-nums}',
+      '@media (max-width:640px){.dum-webtools__row{grid-template-columns:1fr 1fr;row-gap:2px}}',
 
       // -- KPI band --------------------------------------------------------
       '.dum-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;',
@@ -603,22 +669,122 @@ window.__ModuleLoader__.load({
     // Per-Turn cost
     // -----------------------------------------------------------------------
 
-    /** Short-lived per-Session cache; every turn footer mount revalidates it. */
+    /** Per-Session turn-cost cache, shared by every turn footer in a long Chat. */
     const turnDataCache = new Map()
+    const turnDataInflight = new Map()
+    const TURN_DATA_FRESH_MS = 30_000
+    const TURN_DATA_STORAGE_PREFIX = 'dsh-usage-meter:turns:'
+    const TURN_DATA_STORAGE_SETTING = 'dsh-usage-meter:turn-cache-enabled'
+    const TURN_DATA_STORAGE_MAX = 12
+
+    function readTurnCacheSetting() {
+      try {
+        if (typeof localStorage === 'undefined') return true
+        return localStorage.getItem(TURN_DATA_STORAGE_SETTING) !== '0'
+      } catch {
+        return true
+      }
+    }
+
+    let turnDataStorageEnabled = readTurnCacheSetting()
+
+    function clearStoredTurnData() {
+      try {
+        if (typeof localStorage === 'undefined') return
+        const keys = []
+        for (let index = 0; index < localStorage.length; index += 1) {
+          const key = localStorage.key(index)
+          if (typeof key === 'string' && key.startsWith(TURN_DATA_STORAGE_PREFIX)) keys.push(key)
+        }
+        for (const key of keys) localStorage.removeItem(key)
+      } catch {
+        // A disabled or full storage behaves like an empty cache.
+      }
+    }
+
+    function setTurnDataStorageEnabled(enabled) {
+      turnDataStorageEnabled = enabled === true
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(TURN_DATA_STORAGE_SETTING, turnDataStorageEnabled ? '1' : '0')
+        }
+      } catch {
+        // The checkbox still reflects the in-memory preference.
+      }
+      if (!turnDataStorageEnabled) clearStoredTurnData()
+    }
+
+    /** Read the last folded result for a Session from browser storage. */
+    function readStoredTurnData(sessionId) {
+      try {
+        if (!turnDataStorageEnabled) return undefined
+        if (typeof localStorage === 'undefined') return undefined
+        const raw = localStorage.getItem(`${TURN_DATA_STORAGE_PREFIX}${sessionId}`)
+        if (raw === null) return undefined
+        const entry = JSON.parse(raw)
+        if (entry === null || typeof entry !== 'object' || !entry.data || !Array.isArray(entry.data.turns)) return undefined
+        return { at: numberOrZero(entry.at), data: entry.data }
+      } catch {
+        return undefined
+      }
+    }
+
+    /** Keep a few recent Sessions locally; quota failures are silent. */
+    function writeStoredTurnData(sessionId, data) {
+      try {
+        if (!turnDataStorageEnabled) return
+        if (typeof localStorage === 'undefined') return
+        localStorage.setItem(`${TURN_DATA_STORAGE_PREFIX}${sessionId}`, JSON.stringify({ at: Date.now(), data }))
+        const keys = []
+        for (let index = 0; index < localStorage.length; index += 1) {
+          const key = localStorage.key(index)
+          if (typeof key === 'string' && key.startsWith(TURN_DATA_STORAGE_PREFIX)) keys.push(key)
+        }
+        if (keys.length > TURN_DATA_STORAGE_MAX) {
+          keys.sort((left, right) => {
+            const a = numberOrZero(readStoredTurnData(left.slice(TURN_DATA_STORAGE_PREFIX.length))?.at)
+            const b = numberOrZero(readStoredTurnData(right.slice(TURN_DATA_STORAGE_PREFIX.length))?.at)
+            return a - b
+          })
+          for (const key of keys.slice(0, keys.length - TURN_DATA_STORAGE_MAX)) localStorage.removeItem(key)
+        }
+      } catch {
+        // Storage can be disabled or full; the in-memory cache still works.
+      }
+    }
+
+    function peekTurnData(sessionId) {
+      const cached = turnDataCache.get(sessionId)
+      if (cached !== undefined) return cached.data
+      const stored = readStoredTurnData(sessionId)
+      if (stored === undefined) return undefined
+      turnDataCache.set(sessionId, { at: stored.at, data: stored.data })
+      return stored.data
+    }
 
     async function loadTurnData(sessionId, force) {
       const cached = turnDataCache.get(sessionId)
-      if (force !== true && cached !== undefined && Date.now() - cached.at < 1_500) return cached.data
-      const data = await fetchJson(endpointPath(TURNS_ROUTE, `session=${encodeURIComponent(sessionId)}`))
-      turnDataCache.set(sessionId, { at: Date.now(), data })
-      return data
+      if (force !== true && cached !== undefined && Date.now() - cached.at < TURN_DATA_FRESH_MS) return cached.data
+      const pending = turnDataInflight.get(sessionId)
+      if (pending !== undefined) return pending
+      const task = (async () => {
+        const data = await fetchJson(endpointPath(TURNS_ROUTE, `session=${encodeURIComponent(sessionId)}`))
+        turnDataCache.set(sessionId, { at: Date.now(), data })
+        writeStoredTurnData(sessionId, data)
+        return data
+      })()
+      const pendingTask = task.finally(() => {
+        if (turnDataInflight.get(sessionId) === pendingTask) turnDataInflight.delete(sessionId)
+      })
+      turnDataInflight.set(sessionId, pendingTask)
+      return pendingTask
     }
 
     /** Folded Turn costs for the Session in the current Chat view. */
     function useTurnData(sessionId) {
       const [data, setData] = React.useState(() => {
-        const cached = typeof sessionId === 'string' ? turnDataCache.get(sessionId) : undefined
-        return cached === undefined ? null : cached.data
+        if (typeof sessionId !== 'string' || sessionId === '') return null
+        return peekTurnData(sessionId) ?? null
       })
       const refresh = React.useCallback(async (force) => {
         if (typeof sessionId !== 'string' || sessionId === '') return
@@ -880,6 +1046,15 @@ window.__ModuleLoader__.load({
         miss: formatCny(session.cacheMissCost),
         output: formatCny(session.outputCost),
       }))
+      const webTools = session.webTools ?? {}
+      for (const [kind, key] of [['search', 'bar.tipToolSearch'], ['fetch', 'bar.tipToolFetch']]) {
+        const tool = webTools[kind] ?? {}
+        if (numberOrZero(tool.requests) <= 0 && numberOrZero(tool.cost) <= 0) continue
+        lines.push(t(key, {
+          cost: formatCny(tool.cost),
+          requests: numberOrZero(tool.requests),
+        }))
+      }
       lines.push(t('bar.tipBreakdown', {
         input: formatCompact(session.inputTokens),
         hit: formatCompact(session.cacheReadTokens),
@@ -941,10 +1116,32 @@ window.__ModuleLoader__.load({
         const anchor = buttonRef.current
         if (anchor === null || anchor === undefined || typeof window === 'undefined') return undefined
         const rows = [
-          ['turn.hit', entry.cacheHitCost],
-          ['turn.miss', entry.cacheMissCost],
-          ['turn.output', entry.outputCost],
+          { key: 'turn.hit', text: formatCny(entry.cacheHitCost) },
+          { key: 'turn.miss', text: formatCny(entry.cacheMissCost) },
+          { key: 'turn.output', text: formatCny(entry.outputCost) },
         ]
+        if (numberOrZero(entry.toolSearchCost) > 0) {
+          rows.push({
+            key: 'turn.toolSearch',
+            text: typeof props.t === 'function'
+              ? props.t('turn.toolValue', {
+                cost: formatCny(entry.toolSearchCost),
+                requests: numberOrZero(entry.toolSearchRequests),
+              })
+              : `${formatCny(entry.toolSearchCost)} · ${numberOrZero(entry.toolSearchRequests)}`,
+          })
+        }
+        if (numberOrZero(entry.toolFetchCost) > 0) {
+          rows.push({
+            key: 'turn.toolFetch',
+            text: typeof props.t === 'function'
+              ? props.t('turn.toolValue', {
+                cost: formatCny(entry.toolFetchCost),
+                requests: numberOrZero(entry.toolFetchRequests),
+              })
+              : `${formatCny(entry.toolFetchCost)} · ${numberOrZero(entry.toolFetchRequests)}`,
+          })
+        }
         const node = document.createElement('div')
         node.className = 'dum-turn-pop'
         node.setAttribute('role', 'dialog')
@@ -959,15 +1156,15 @@ window.__ModuleLoader__.load({
         headValue.textContent = formatCny(entry.cost)
         head.append(headLabel, headValue)
         node.append(head)
-        for (const [key, value] of rows) {
+        for (const rowInfo of rows) {
           const row = document.createElement('div')
           row.className = 'dum-turn-pop__row'
           const label = document.createElement('span')
           label.className = 'dum-turn-pop__label'
-          label.textContent = typeof props.t === 'function' ? props.t(key) : key
+          label.textContent = typeof props.t === 'function' ? props.t(rowInfo.key) : rowInfo.key
           const amount = document.createElement('span')
           amount.className = 'dum-turn-pop__value'
-          amount.textContent = formatCny(value)
+          amount.textContent = rowInfo.text
           row.append(label, amount)
           node.append(row)
         }
@@ -1053,6 +1250,12 @@ window.__ModuleLoader__.load({
           costItem('miss', t('bar.missCost'), formatCny(session.cacheMissCost)),
           separator('sep3'),
           costItem('output', t('bar.outputCost'), formatCny(session.outputCost), ' dum-bar__optional'),
+          ...(numberOrZero(session.toolCost) > 0
+            ? [
+              separator('sep4'),
+              costItem('tool', t('bar.toolCost'), formatCny(session.toolCost), ' dum-bar__optional'),
+            ]
+            : []),
         ]
 
       return h(
@@ -1318,6 +1521,19 @@ window.__ModuleLoader__.load({
                           tokens: formatCompact(chat.auxTokens),
                         })))
                     : null,
+                  ...['search', 'fetch'].map((kind) => {
+                    const tool = (kind === 'search' ? chat.toolSearch : chat.toolFetch) ?? {}
+                    if (numberOrZero(tool.calls) <= 0 && numberOrZero(tool.cost) <= 0) return null
+                    return h('div', { className: 'dum-chats__detailRow', key: `tool-${kind}` },
+                      h('span', { className: 'dum-chats__detailLabel' },
+                        t(kind === 'search' ? 'chats.toolSearch' : 'chats.toolFetch')),
+                      h('span', { className: 'dum-chats__detailValue' },
+                        t('chats.toolValue', {
+                          calls: numberOrZero(tool.calls),
+                          requests: numberOrZero(tool.requests),
+                          cost: formatCny(tool.cost),
+                        })))
+                  }),
                   h('div', { className: 'dum-chats__detailRow' },
                     h('span', { className: 'dum-chats__detailLabel' }, t('chats.lastActive')),
                     h('span', { className: 'dum-chats__detailValue' }, formatDateTime(chat.lastTime))),
@@ -1340,11 +1556,43 @@ window.__ModuleLoader__.load({
               : null))
     }
 
+    /** DeepSeek Search / Fetch API request fees, kept apart from token costs. */
+    function WebToolsCard({ t, webTools }) {
+      const data = webTools ?? {}
+      const total = data.total ?? {}
+      const rows = [
+        { key: 'search', bucket: data.search ?? {} },
+        { key: 'fetch', bucket: data.fetch ?? {} },
+      ]
+      return h('section', { className: 'dum-card dum-webtools' },
+        h('div', { className: 'dum-card__head' },
+          h('h2', { className: 'dum-card__title' }, t('webTools.title')),
+          h('span', { className: 'dum-card__meta' },
+            t('webTools.total', { cost: formatCny(total.cost) }))),
+        numberOrZero(total.calls) === 0
+          ? h('div', { className: 'dum-models__empty' }, t('webTools.empty'))
+          : h('div', { className: 'dum-webtools__table' },
+            rows.map((row) => h('div', { className: 'dum-webtools__row', key: row.key },
+              h('span', null, t(row.key === 'search' ? 'webTools.search' : 'webTools.fetch')),
+              h('span', { className: 'dum-webtools__meta' },
+                t('webTools.calls', { count: numberOrZero(row.bucket.calls) })),
+              h('span', { className: 'dum-webtools__meta' },
+                t('webTools.requests', { count: numberOrZero(row.bucket.requests) })),
+              h('span', { className: 'dum-webtools__cost' }, formatCny(row.bucket.cost))))),
+        h('p', { className: 'dum-card__note' }, t('webTools.note')))
+    }
+
     function UsageStatsPage(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const [mode, setMode] = React.useState('daily')
       const [metric, setMetric] = React.useState('token')
       const [stats, refresh] = useStatsData()
+      const [turnCacheStorageOn, setTurnCacheStorageOn] = React.useState(() => turnDataStorageEnabled)
+      const toggleTurnCacheStorage = () => {
+        const next = !turnCacheStorageOn
+        setTurnCacheStorageOn(next)
+        setTurnDataStorageEnabled(next)
+      }
       const data = stats.data
       const updatedAt = data === null || data === undefined ? '—' : formatDateTime(data.generatedAt)
 
@@ -1430,6 +1678,10 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'dum-model__meta' }, t('models.tokens', { tokens: formatCompact(model.totalTokens) })),
                   h('span', { className: 'dum-model__meta' }, t('models.requests', { count: model.requests })),
                   h('span', { className: 'dum-model__cost' }, formatCny(model.cost)))))),
+          h(WebToolsCard, {
+            t,
+            webTools: data.webTools,
+          }),
           h(ChatRanking, {
             t,
             chats,
@@ -1454,6 +1706,21 @@ window.__ModuleLoader__.load({
             reconcile !== null && numberOrZero(reconcile.adjustments) > 0
               ? h('span', null, t('page.reconciled', { count: numberOrZero(reconcile.adjustments) }))
               : null),
+          h('section', { className: 'dum-card dum-cache' },
+            h('div', null,
+              h('h2', { className: 'dum-cache__title' }, t('page.cacheTitle')),
+              h('p', { className: 'dum-cache__desc' }, t('page.cacheDesc'))),
+            h('div', { className: 'dum-cache__control' },
+              h('span', { className: 'dum-cache__state' },
+                t(turnCacheStorageOn ? 'page.cacheOn' : 'page.cacheOff')),
+              h('button', {
+                type: 'button',
+                role: 'switch',
+                className: 'dum-switch',
+                'aria-checked': turnCacheStorageOn,
+                'aria-label': t('page.cacheTitle'),
+                onClick: toggleTurnCacheStorage,
+              }))),
         )
       }
 

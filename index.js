@@ -53,13 +53,17 @@ const DEFAULT_PEAK_WINDOWS = [
 ]
 const TOKEN_FIELDS = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens']
 const COUNTER_FIELDS = ['requests', 'peakRequests', 'offRequests']
-const COST_FIELDS = ['cost', 'peakCost', 'offCost']
+const COST_FIELDS = ['cost', 'peakCost', 'offCost', 'toolCost']
 /** Billing split the status bar reads: cached input, uncached input, output. */
 const COST_PART_FIELDS = ['cacheHitCost', 'cacheMissCost', 'outputCost']
 const BUCKET_FIELDS = [...COUNTER_FIELDS, ...COST_FIELDS, ...COST_PART_FIELDS, ...TOKEN_FIELDS]
 const MODEL_LIMIT = 60
 const SLOT_TTL_MS = 2 * 3_600_000
 const SLOT_LIMIT = 300
+/** DeepSeek Search / Fetch API list price: CNY 5 per 1,000 successful requests. */
+const WEB_TOOL_PRICE_PER_REQUEST = 0.005
+const WEB_TOOL_BACKFILL_VERSION = 4
+const WEB_TOOL_SEEN_LIMIT = 20_000
 const SESSION_LIMIT = 500
 const HISTORY_DAYS = 371
 /** Bumped when the backfill semantics change, so an old partial pass can extend itself. */
@@ -475,6 +479,14 @@ export function createState() {
     aux: { requests: 0, cost: 0, tokens: 0, byPurpose: {}, byPurposeRequests: {}, byPurposeTokens: {}, log: [] },
     /** Auxiliary call buckets keyed by session, for per-chat attribution. */
     auxSessions: {},
+    /** DeepSeek Search / Fetch API request-fee usage, counted separately from model tokens. */
+    webTools: {
+      search: { calls: 0, requests: 0, cost: 0 },
+      fetch: { calls: 0, requests: 0, cost: 0 },
+      seen: {},
+      sessions: {},
+    },
+    webToolsBackfill: { state: 'pending' },
     backfill: { state: 'pending' },
     sessionReconcile: { state: 'pending' },
   }
@@ -721,6 +733,46 @@ export function sanitizeState(raw) {
       ...(finiteNumber(raw.titlesBackfill.at) === undefined ? {} : { at: raw.titlesBackfill.at }),
     }
   }
+  if (isRecord(raw.webTools)) {
+    const parseTool = (value) => ({
+      calls: Math.max(0, Math.floor(finiteNumber(value?.calls) ?? 0)),
+      requests: Math.max(0, Math.floor(finiteNumber(value?.requests) ?? 0)),
+      cost: nonNegative(value?.cost) ?? 0,
+    })
+    state.webTools.search = parseTool(raw.webTools.search)
+    state.webTools.fetch = parseTool(raw.webTools.fetch)
+    if (isRecord(raw.webTools.seen)) {
+      const entries = Object.entries(raw.webTools.seen)
+        .filter(([key, value]) => typeof key === 'string' && key.length <= 200 && finiteNumber(value) !== undefined)
+        .sort((left, right) => (finiteNumber(right[1]) ?? 0) - (finiteNumber(left[1]) ?? 0))
+      for (const [key, value] of entries.slice(0, WEB_TOOL_SEEN_LIMIT)) {
+        state.webTools.seen[key] = finiteNumber(value) ?? 0
+      }
+    }
+    if (isRecord(raw.webTools.sessions)) {
+      for (const [sessionId, value] of Object.entries(raw.webTools.sessions)) {
+        if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > 200 || !isRecord(value)) continue
+        const parsed = {}
+        for (const kind of ['search', 'fetch']) {
+          if (!isRecord(value[kind])) continue
+          parsed[kind] = {
+            calls: Math.max(0, Math.floor(finiteNumber(value[kind].calls) ?? 0)),
+            requests: Math.max(0, Math.floor(finiteNumber(value[kind].requests) ?? 0)),
+            cost: nonNegative(value[kind].cost) ?? 0,
+          }
+        }
+        if (Object.keys(parsed).length > 0) state.webTools.sessions[sessionId] = parsed
+        if (Object.keys(state.webTools.sessions).length >= SESSION_LIMIT) break
+      }
+    }
+  }
+  if (isRecord(raw.webToolsBackfill) && finiteNumber(raw.webToolsBackfill.version) === WEB_TOOL_BACKFILL_VERSION) {
+    state.webToolsBackfill = {
+      state: raw.webToolsBackfill.state === 'done' ? 'done' : 'partial',
+      version: WEB_TOOL_BACKFILL_VERSION,
+      ...(finiteNumber(raw.webToolsBackfill.at) === undefined ? {} : { at: raw.webToolsBackfill.at }),
+    }
+  }
   if (isRecord(raw.slots)) {
     for (const [key, value] of Object.entries(raw.slots)) {
       if (typeof key !== 'string' || key.length > 200 || Object.keys(state.slots).length >= SLOT_LIMIT * 2) continue
@@ -840,6 +892,7 @@ function roundedBucketCosts(bucket) {
     ...money,
     peakCost: roundCost(bucket.peakCost),
     offCost: roundCost(bucket.offCost),
+    toolCost: roundCost(bucket.toolCost),
   }
 }
 
@@ -938,6 +991,20 @@ export function pruneState(state, config, now) {
       if (state.sessions[key] === undefined) delete state.auxSessions[key]
     }
   }
+  if (isRecord(state.webTools?.sessions)) {
+    for (const key of Object.keys(state.webTools.sessions)) {
+      if (state.sessions[key] === undefined) delete state.webTools.sessions[key]
+    }
+  }
+  if (isRecord(state.webTools?.seen)) {
+    const seenEntries = Object.entries(state.webTools.seen)
+    if (seenEntries.length > WEB_TOOL_SEEN_LIMIT) {
+      seenEntries.sort((left, right) => (finiteNumber(right[1]) ?? 0) - (finiteNumber(left[1]) ?? 0))
+      const nextSeen = {}
+      for (const [key, value] of seenEntries.slice(0, WEB_TOOL_SEEN_LIMIT)) nextSeen[key] = value
+      state.webTools.seen = nextSeen
+    }
+  }
   const slotEntries = Object.entries(state.slots)
   if (slotEntries.length === 0) return
   const fresh = slotEntries.filter(([, slot]) => {
@@ -1026,7 +1093,7 @@ export function foldSessionTotals(events, inherited, config, cap) {
  * Mirrors `foldSessionTotals` (retry slot replacement, route tracking) so the
  * sum of Turn costs equals the Session's settled main-call cost.
  */
-export function foldTurnCosts(events, inherited, config, cap) {
+export function foldTurnCosts(events, inherited, config, cap, webOptions = {}) {
   const slots = new Map()
   let route = { provider: '', model: '' }
   const buckets = new Map()
@@ -1076,14 +1143,41 @@ export function foldTurnCosts(events, inherited, config, cap) {
     }
   }
   const turns = []
+  const toolDetails = new Map()
+  for (const entry of foldWebToolUsage(events, inherited, webOptions)) {
+    if (cap !== undefined && entry.time >= cap) continue
+    if (entry.turn === undefined || entry.cost <= 0) continue
+    let bucket = buckets.get(entry.turn)
+    if (bucket === undefined) {
+      bucket = emptyTotals()
+      buckets.set(entry.turn, bucket)
+    }
+    bucket.toolCost += entry.cost
+    let detail = toolDetails.get(entry.turn)
+    if (detail === undefined) {
+      detail = { search: { requests: 0, cost: 0 }, fetch: { requests: 0, cost: 0 } }
+      toolDetails.set(entry.turn, detail)
+    }
+    const side = entry.kind === 'search' ? detail.search : detail.fetch
+    side.requests += entry.requests
+    side.cost += entry.cost
+  }
   for (const [turn, bucket] of [...buckets].sort((left, right) => left[0] - right[0])) {
-    if (bucket.requests <= 0 || bucket.cost <= 0) continue
+    const totalCost = (finiteNumber(bucket.cost) ?? 0) + (finiteNumber(bucket.toolCost) ?? 0)
+    if (bucket.requests <= 0 && (finiteNumber(bucket.toolCost) ?? 0) <= 0) continue
+    if (totalCost <= 0) continue
+    const detail = toolDetails.get(turn) ?? { search: { requests: 0, cost: 0 }, fetch: { requests: 0, cost: 0 } }
     turns.push({
       turn,
-      cost: roundCost(bucket.cost),
+      cost: roundCost(totalCost),
       cacheHitCost: roundCost(bucket.cacheHitCost),
       cacheMissCost: roundCost(bucket.cacheMissCost),
       outputCost: roundCost(bucket.outputCost),
+      toolCost: roundCost(bucket.toolCost),
+      toolSearchCost: roundCost(detail.search.cost),
+      toolSearchRequests: detail.search.requests,
+      toolFetchCost: roundCost(detail.fetch.cost),
+      toolFetchRequests: detail.fetch.requests,
       totalTokens: totalTokensOf(bucket),
     })
   }
@@ -1194,6 +1288,77 @@ function mergeBucket(target, source) {
   }
 }
 
+/**
+ * Fold the DeepSeek Search / Fetch API requests recorded by the `web_search`
+ * and `web_fetch` tools. Search charges one request per query; a Messages
+ * search (the no-extra-fee route) emits its own `web/deepseek-search-llm-request`
+ * event and is therefore excluded. Fetch is only charged when the selected
+ * provider is the DeepSeek Fetch API; the local HTTP fetcher is free.
+ */
+export function foldWebToolUsage(events, inherited, options = {}) {
+  const fetchApi = options.fetchApi === true
+  const searchApi = options.searchApi !== false
+  const entries = []
+  const calls = new Map()
+  const messageSearchSeqs = []
+  const list = Array.isArray(events) ? [...events] : []
+  list.sort((left, right) => (finiteNumber(left?.seq) ?? 0) - (finiteNumber(right?.seq) ?? 0))
+  for (const event of list) {
+    if (!isRecord(event) || typeof event.type !== 'string') continue
+    const seq = finiteNumber(event.seq) ?? 0
+    if (seq < inherited) continue
+    if (event.type === 'web/deepseek-search-llm-request') {
+      messageSearchSeqs.push(seq)
+      continue
+    }
+    if (event.type === 'tool/call') {
+      const data = event.data
+      if (!isRecord(data) || (data.name !== 'web_search' && data.name !== 'web_fetch')) continue
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      if (callId === '') continue
+      let queries = 1
+      if (data.name === 'web_search') {
+        try {
+          const args = JSON.parse(data.arguments)
+          if (Array.isArray(args?.queries) && args.queries.length > 0) queries = args.queries.length
+        } catch {
+          // A malformed argument list still represents one request.
+        }
+      }
+      calls.set(callId, { name: data.name, seq, queries, turn: integerOf(data.turn) })
+      continue
+    }
+    if (event.type !== 'tool/result') continue
+    const data = event.data
+    const message = isRecord(data?.message) ? data.message : undefined
+    const callId = typeof message?.toolCallId === 'string'
+      ? message.toolCallId
+      : (typeof data?.toolCallId === 'string' ? data.toolCallId : '')
+    const call = callId === '' ? undefined : calls.get(callId)
+    if (call === undefined) continue
+    const isError = message?.isError === true || data?.isError === true
+    const meta = isRecord(data?.meta) ? data.meta : (isRecord(message?.meta) ? message.meta : {})
+    let requests = 0
+    if (call.name === 'web_search') {
+      const usedMessagesSearch = messageSearchSeqs.some((messageSeq) => messageSeq > call.seq && messageSeq < seq)
+      const sources = Array.isArray(meta?.sources) ? meta.sources.length : 0
+      if (searchApi && !isError && !usedMessagesSearch && sources > 0) requests = call.queries
+    } else if (fetchApi && !isError && finiteNumber(meta?.statusCode) === 200) {
+      requests = 1
+    }
+    entries.push({
+      seq,
+      time: finiteNumber(event.time) ?? 0,
+      kind: call.name === 'web_search' ? 'search' : 'fetch',
+      turn: integerOf(data?.turn) ?? call.turn,
+      calls: 1,
+      requests,
+      cost: requests * WEB_TOOL_PRICE_PER_REQUEST,
+    })
+  }
+  return entries
+}
+
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------
@@ -1272,19 +1437,47 @@ function presentTotals(rawTotals, date) {
   const totals = sanitizeTotals(rawTotals)
   const totalTokens = totalTokensOf(totals)
   const money = presentedCostFields(totals)
+  const toolCost = roundCost(totals.toolCost)
   const presented = {
     ...totals,
-    cost: money.cost,
+    cost: roundCost(money.cost + toolCost),
+    modelCost: money.cost,
+    toolCost,
     cacheHitCost: money.cacheHitCost,
     cacheMissCost: money.cacheMissCost,
     outputCost: money.outputCost,
     peakCost: roundCost(totals.peakCost),
     offCost: roundCost(totals.offCost),
     totalTokens,
-    effectiveRate: totalTokens > 0 ? round((totals.cost * 1_000_000) / totalTokens, 4) : 0,
+    effectiveRate: totalTokens > 0 ? round((money.cost * 1_000_000) / totalTokens, 4) : 0,
   }
   if (date !== undefined) presented.date = date
   return presented
+}
+
+/** Request-fee usage of the DeepSeek Search / Fetch APIs, separate from token costs. */
+function presentWebTools(state) {
+  const tools = isRecord(state.webTools) ? state.webTools : {}
+  const read = (kind) => {
+    const bucket = isRecord(tools[kind]) ? tools[kind] : {}
+    return {
+      calls: Math.max(0, Math.floor(finiteNumber(bucket.calls) ?? 0)),
+      requests: Math.max(0, Math.floor(finiteNumber(bucket.requests) ?? 0)),
+      cost: roundCost(bucket.cost),
+    }
+  }
+  const search = read('search')
+  const fetch = read('fetch')
+  return {
+    search,
+    fetch,
+    total: {
+      calls: search.calls + fetch.calls,
+      requests: search.requests + fetch.requests,
+      cost: roundCost((finiteNumber(search.cost) ?? 0) + (finiteNumber(fetch.cost) ?? 0)),
+    },
+    pricePerThousand: 5,
+  }
 }
 
 function presentModels(state) {
@@ -1315,6 +1508,26 @@ function presentChats(state) {
   const meta = isRecord(state.meta) ? state.meta : {}
   const chatMeta = isRecord(state.chatMeta) ? state.chatMeta : {}
   const auxSessions = isRecord(state.auxSessions) ? state.auxSessions : {}
+  const webToolSessions = isRecord(state.webTools?.sessions) ? state.webTools.sessions : {}
+  const toolOf = (id) => {
+    const value = isRecord(webToolSessions[id]) ? webToolSessions[id] : {}
+    const read = (kind) => {
+      const bucket = isRecord(value[kind]) ? value[kind] : {}
+      return {
+        calls: Math.max(0, Math.floor(finiteNumber(bucket.calls) ?? 0)),
+        requests: Math.max(0, Math.floor(finiteNumber(bucket.requests) ?? 0)),
+        cost: nonNegative(bucket.cost) ?? 0,
+      }
+    }
+    return { search: read('search'), fetch: read('fetch') }
+  }
+  const addTools = (target, source) => {
+    for (const [kind, field] of [['search', 'toolSearch'], ['fetch', 'toolFetch']]) {
+      target[field].calls += source[kind].calls
+      target[field].requests += source[kind].requests
+      target[field].cost += source[kind].cost
+    }
+  }
   const copyMix = (source) => {
     const out = {}
     if (!isRecord(source)) return out
@@ -1342,11 +1555,13 @@ function presentChats(state) {
     const info = isRecord(meta[id]) ? meta[id] : undefined
     if (info?.origin === 'subagent') continue
     const totals = sanitizeTotals(raw)
-    if (totals.requests <= 0 && totals.cost <= 0) continue
+    if (totals.requests <= 0 && totals.cost <= 0 && totals.toolCost <= 0) continue
+    const tools = toolOf(id)
     rows.set(id, {
       id,
       title: typeof titles[id] === 'string' ? titles[id] : '',
-      costRaw: totals.cost,
+      costRaw: totals.cost + totals.toolCost,
+      toolRaw: totals.toolCost,
       hitRaw: totals.cacheHitCost,
       missRaw: totals.cacheMissCost,
       outRaw: totals.outputCost,
@@ -1355,6 +1570,8 @@ function presentChats(state) {
       lastTime: finiteNumber(raw.lastTime) ?? 0,
       modelMix: copyMix(chatMeta[id]?.models),
       effortMix: copyMix(chatMeta[id]?.efforts),
+      toolSearch: tools.search,
+      toolFetch: tools.fetch,
     })
     const aux = sanitizeTotals(auxSessions[id])
     const row = rows.get(id)
@@ -1369,8 +1586,9 @@ function presentChats(state) {
     const parent = typeof info.parent === 'string' ? rows.get(info.parent) : undefined
     if (parent === undefined) continue
     const totals = sanitizeTotals(raw)
-    if (totals.requests <= 0 && totals.cost <= 0) continue
-    parent.costRaw += totals.cost
+    if (totals.requests <= 0 && totals.cost <= 0 && totals.toolCost <= 0) continue
+    parent.costRaw += totals.cost + totals.toolCost
+    parent.toolRaw += totals.toolCost
     parent.hitRaw += totals.cacheHitCost
     parent.missRaw += totals.cacheMissCost
     parent.outRaw += totals.outputCost
@@ -1383,6 +1601,7 @@ function presentChats(state) {
     parent.auxRequests += childAux.requests
     parent.auxCost += childAux.cost
     parent.auxTokens += totalTokensOf(childAux)
+    addTools(parent, toolOf(id))
   }
   return [...rows.values()]
     .map((row) => ({
@@ -1398,6 +1617,19 @@ function presentChats(state) {
       auxRequests: Math.max(0, Math.floor(finiteNumber(row.auxRequests) ?? 0)),
       auxCost: roundCost(row.auxCost),
       auxTokens: Math.max(0, Math.floor(finiteNumber(row.auxTokens) ?? 0)),
+      toolCost: roundCost((finiteNumber(row.toolSearch?.cost) ?? 0) + (finiteNumber(row.toolFetch?.cost) ?? 0)),
+      toolCalls: Math.max(0, Math.floor((finiteNumber(row.toolSearch?.calls) ?? 0) + (finiteNumber(row.toolFetch?.calls) ?? 0))),
+      toolRequests: Math.max(0, Math.floor((finiteNumber(row.toolSearch?.requests) ?? 0) + (finiteNumber(row.toolFetch?.requests) ?? 0))),
+      toolSearch: {
+        calls: Math.max(0, Math.floor(finiteNumber(row.toolSearch?.calls) ?? 0)),
+        requests: Math.max(0, Math.floor(finiteNumber(row.toolSearch?.requests) ?? 0)),
+        cost: roundCost(row.toolSearch?.cost),
+      },
+      toolFetch: {
+        calls: Math.max(0, Math.floor(finiteNumber(row.toolFetch?.calls) ?? 0)),
+        requests: Math.max(0, Math.floor(finiteNumber(row.toolFetch?.requests) ?? 0)),
+        cost: roundCost(row.toolFetch?.cost),
+      },
       models: mixArray(row.modelMix, 'model'),
       efforts: mixArray(row.effortMix, 'effort'),
     }))
@@ -1407,12 +1639,27 @@ function presentChats(state) {
     .slice(0, 20)
 }
 
+/** Per-session web tool split, for the status-bar hover details. */
+function presentSessionTools(state, sessionId) {
+  const raw = isRecord(state.webTools?.sessions) ? state.webTools.sessions[sessionId] : undefined
+  const read = (kind) => {
+    const bucket = isRecord(raw?.[kind]) ? raw[kind] : {}
+    return {
+      calls: Math.max(0, Math.floor(finiteNumber(bucket.calls) ?? 0)),
+      requests: Math.max(0, Math.floor(finiteNumber(bucket.requests) ?? 0)),
+      cost: roundCost(bucket.cost),
+    }
+  }
+  return { search: read('search'), fetch: read('fetch') }
+}
+
 function presentSession(state, sessionId) {
   const raw = isRecord(state.sessions[sessionId]) ? state.sessions[sessionId] : undefined
   return {
     id: sessionId,
     tracked: raw !== undefined,
     ...presentTotals(raw),
+    webTools: presentSessionTools(state, sessionId),
     longestTurnMs: finiteNumber(raw?.longestTurnMs) ?? 0,
     firstTime: finiteNumber(raw?.firstTime) ?? 0,
     lastTime: finiteNumber(raw?.lastTime) ?? 0,
@@ -1532,7 +1779,7 @@ export function buildStats(state, config, now) {
     days.push({
       date: key,
       tokens: totalTokensOf(bucket),
-      cost: roundCost(finiteNumber(bucket?.cost) ?? 0),
+      cost: roundCost((finiteNumber(bucket?.cost) ?? 0) + (finiteNumber(bucket?.toolCost) ?? 0)),
       requests: finiteNumber(bucket?.requests) ?? 0,
     })
   }
@@ -1574,6 +1821,7 @@ export function buildStats(state, config, now) {
     days,
     models: presentModels(state),
     chats: presentChats(state),
+    webTools: presentWebTools(state),
     auxCalls: {
       requests: Math.max(0, Math.floor(finiteNumber(state.aux?.requests) ?? 0)),
       cost: roundCost(state.aux?.cost),
@@ -1651,6 +1899,9 @@ export function apply(ctx, rawConfig) {
   const turnStarts = new Map()
   /** Lazily folded per-Turn costs, dropped whenever the session log advances. */
   const turnCache = new Map()
+  /** One in-flight fold per Session; a long Chat mounts one chip per message. */
+  const turnPending = new Map()
+  const turnGeneration = new Map()
   /** Lazily folded model/effort mix, invalidated by the same session events. */
   const chatMetaCache = new Map()
   /** Newest live events per session, so a just-settled Turn folds before the log flushes. */
@@ -1712,6 +1963,83 @@ export function apply(ctx, rawConfig) {
     for (const bucket of buckets) addToBucket(bucket, contribution, sign)
   }
 
+  /** Current Search/Fetch provider ids; undefined when the web service is absent. */
+  const webProviderIds = () => {
+    const ids = { search: undefined, fetch: undefined }
+    try {
+      const config = ctx.get('web')?.config
+      const read = (value) => value !== null && typeof value === 'object' && typeof value.get === 'function'
+        ? value.get()
+        : (typeof value === 'string' ? value : undefined)
+      ids.search = read(config?.searchProvider) ?? process.env.DSH_WEB_SEARCH_PROVIDER
+      ids.fetch = read(config?.fetchProvider) ?? process.env.DSH_WEB_FETCH_PROVIDER
+    } catch {
+      // An older or different web service shape leaves the providers unknown.
+    }
+    return ids
+  }
+
+  const webToolBillingOptions = () => {
+    const ids = webProviderIds()
+    return {
+      searchApi: ids.search === undefined || ids.search === '' || ids.search === 'deepseek-search-api',
+      fetchApi: ids.fetch === 'deepseek-fetch-api',
+    }
+  }
+
+  /** Merge unseen per-call results into the request-fee counters. */
+  const applyWebToolEntries = (sessionId, entries) => {
+    if (!Array.isArray(entries) || entries.length === 0 || !isRecord(state.webTools)) return 0
+    if (!isRecord(state.webTools.seen)) state.webTools.seen = {}
+    if (!isRecord(state.webTools.sessions)) state.webTools.sessions = {}
+    let added = 0
+    for (const entry of entries) {
+      if (!isRecord(entry) || finiteNumber(entry.seq) === undefined) continue
+      const key = `${sessionId}:${entry.seq}`
+      if (state.webTools.seen[key] !== undefined) continue
+      state.webTools.seen[key] = finiteNumber(entry.time) ?? Date.now()
+      const bucket = entry.kind === 'search' ? state.webTools.search : state.webTools.fetch
+      if (!isRecord(bucket)) continue
+      const calls = Math.max(0, Math.floor(finiteNumber(entry.calls) ?? 0))
+      const requests = Math.max(0, Math.floor(finiteNumber(entry.requests) ?? 0))
+      const cost = nonNegative(entry.cost) ?? 0
+      bucket.calls += calls
+      bucket.requests += requests
+      bucket.cost += cost
+      const sessionTools = isRecord(state.webTools.sessions[sessionId])
+        ? state.webTools.sessions[sessionId]
+        : {}
+      const kindTools = isRecord(sessionTools[entry.kind])
+        ? sessionTools[entry.kind]
+        : { calls: 0, requests: 0, cost: 0 }
+      kindTools.calls += calls
+      kindTools.requests += requests
+      kindTools.cost += cost
+      sessionTools[entry.kind] = kindTools
+      state.webTools.sessions[sessionId] = sessionTools
+      if (cost > 0) {
+        // Tool fees share the public cost views (KPI, day heatmap, chat
+        // ranking, status bar, per-turn cost) but never the token mix.
+        state.total.toolCost = (finiteNumber(state.total.toolCost) ?? 0) + cost
+        const dayBucket = ensureBucket(state.days, localDateKey(entry.time))
+        dayBucket.toolCost = (finiteNumber(dayBucket.toolCost) ?? 0) + cost
+        const sessionBucket = ensureSession(state, sessionId)
+        sessionBucket.toolCost = (finiteNumber(sessionBucket.toolCost) ?? 0) + cost
+      }
+      added += 1
+    }
+    if (added > 0) {
+      state.revision += 1
+      state.updatedAt = Date.now()
+      markDirty()
+    }
+    return added
+  }
+
+  /** Live tool/call → tool/result bookkeeping for web_search / web_fetch. */
+  const pendingWebCalls = new Map()
+  const recentMessageSearchSeqs = new Map()
+
   const deleteSlot = (sessionId, event, slotStore) => {
     const turn = integerOf(event?.data?.turn)
     const step = integerOf(event?.data?.step)
@@ -1762,6 +2090,68 @@ export function apply(ctx, rawConfig) {
     const inWindow = options.backfill !== true
       || (time < options.cap && time >= options.floor)
     if (!inWindow) return
+
+    if (event.type === 'web/deepseek-search-llm-request') {
+      const list = recentMessageSearchSeqs.get(sessionId) ?? []
+      list.push(finiteNumber(event.seq) ?? 0)
+      if (list.length > 200) list.splice(0, list.length - 200)
+      recentMessageSearchSeqs.set(sessionId, list)
+      return
+    }
+    if (event.type === 'tool/call') {
+      const data = event.data
+      if (!isRecord(data) || (data.name !== 'web_search' && data.name !== 'web_fetch')) return
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      if (callId === '') return
+      let queries = 1
+      if (data.name === 'web_search') {
+        try {
+          const args = JSON.parse(data.arguments)
+          if (Array.isArray(args?.queries) && args.queries.length > 0) queries = args.queries.length
+        } catch {
+          // A malformed argument list still represents one search.
+        }
+      }
+      pendingWebCalls.set(`${sessionId}|${callId}`, {
+        name: data.name,
+        seq: finiteNumber(event.seq) ?? 0,
+        queries,
+      })
+      return
+    }
+    if (event.type === 'tool/result') {
+      const data = event.data
+      const message = isRecord(data?.message) ? data.message : undefined
+      const callId = typeof message?.toolCallId === 'string'
+        ? message.toolCallId
+        : (typeof data?.toolCallId === 'string' ? data.toolCallId : '')
+      const pendingKey = `${sessionId}|${callId}`
+      const call = callId === '' ? undefined : pendingWebCalls.get(pendingKey)
+      if (call === undefined) return
+      pendingWebCalls.delete(pendingKey)
+      const seq = finiteNumber(event.seq) ?? 0
+      const isError = message?.isError === true || data?.isError === true
+      const meta = isRecord(data?.meta) ? data.meta : (isRecord(message?.meta) ? message.meta : {})
+      const billing = webToolBillingOptions()
+      let requests = 0
+      if (call.name === 'web_search') {
+        const usedMessagesSearch = (recentMessageSearchSeqs.get(sessionId) ?? [])
+          .some((messageSeq) => messageSeq > call.seq && messageSeq < seq)
+        const sources = Array.isArray(meta?.sources) ? meta.sources.length : 0
+        if (billing.searchApi && !isError && !usedMessagesSearch && sources > 0) requests = call.queries
+      } else if (billing.fetchApi && !isError && finiteNumber(meta?.statusCode) === 200) {
+        requests = 1
+      }
+      applyWebToolEntries(sessionId, [{
+        seq,
+        time,
+        kind: call.name === 'web_search' ? 'search' : 'fetch',
+        calls: 1,
+        requests,
+        cost: requests * WEB_TOOL_PRICE_PER_REQUEST,
+      }])
+      return
+    }
 
     if (event.type === 'session/title') {
       const title = typeof event.data?.title === 'string' ? event.data.title.trim() : ''
@@ -1845,6 +2235,8 @@ export function apply(ctx, rawConfig) {
   const onSessionEvent = (session, event) => {
     const sessionId = typeof session?.id === 'string' ? session.id : String(session?.id ?? '')
     turnCache.delete(sessionId)
+    turnPending.delete(sessionId)
+    turnGeneration.set(sessionId, (turnGeneration.get(sessionId) ?? 0) + 1)
     chatMetaCache.delete(sessionId)
     recordLiveEvent(sessionId, event)
     if (!loaded || backfilling) {
@@ -2267,7 +2659,7 @@ export function apply(ctx, rawConfig) {
      */
     const reconcileAggregates = () => {
       let adjustments = 0
-      for (const collection of [state.days, state.models, state.sessions]) {
+      for (const [dimension, collection] of [['days', state.days], ['models', state.models], ['sessions', state.sessions]]) {
         if (!isRecord(collection)) continue
         const entries = Object.entries(collection).filter(([, bucket]) => isRecord(bucket))
         if (entries.length === 0) continue
@@ -2282,6 +2674,9 @@ export function apply(ctx, rawConfig) {
           }
         }
         for (const field of BUCKET_FIELDS) {
+          // Tool fees are not a model: only days/sessions carry them so the
+          // KPI/status bar totals include Search/Fetch requests.
+          if (dimension === 'models' && field === 'toolCost') continue
           const wanted = finiteNumber(state.total[field]) ?? 0
           let sum = 0
           for (const [, bucket] of entries) sum += finiteNumber(bucket[field]) ?? 0
@@ -2304,6 +2699,79 @@ export function apply(ctx, rawConfig) {
       } else {
         state.reconcileNotice = null
       }
+    }
+
+    /**
+     * Fill web-tool request-fee usage from the session logs. The first pass
+     * reads every retained session; later starts only inspect the last two
+     * days so a hot reload cannot leave a permanent hole. Seen result seqs
+     * make the passes idempotent.
+     */
+    const ensureWebTools = async () => {
+      const marker = isRecord(state.webToolsBackfill) ? state.webToolsBackfill : {}
+      const full = !(marker.state === 'done' && marker.version === WEB_TOOL_BACKFILL_VERSION)
+      const cutoff = full ? 0 : Date.now() - 2 * DAY_MS
+      if (full && marker.version !== WEB_TOOL_BACKFILL_VERSION) {
+        // A new web-tool accounting schema: drop the old counters and rebuild
+        // everything (including the bucket toolCost fields) from the logs.
+        state.webTools = {
+          search: { calls: 0, requests: 0, cost: 0 },
+          fetch: { calls: 0, requests: 0, cost: 0 },
+          seen: {},
+          sessions: {},
+        }
+        if (isRecord(state.total)) state.total.toolCost = 0
+        for (const bucket of Object.values(state.days)) {
+          if (isRecord(bucket)) bucket.toolCost = 0
+        }
+        for (const bucket of Object.values(state.sessions)) {
+          if (isRecord(bucket)) bucket.toolCost = 0
+        }
+      }
+      let records
+      try {
+        records = await listSessions()
+      } catch {
+        return
+      }
+      if (!Array.isArray(records)) return
+      const billing = webToolBillingOptions()
+      let truncated = false
+      let added = 0
+      const startedAt = Date.now()
+      for (const record of records) {
+        if (full && Date.now() - startedAt > 30_000) {
+          truncated = true
+          break
+        }
+        const id = String(record?.header?.id ?? '')
+        if (id === '') continue
+        const created = finiteNumber(record?.header?.createdAt) ?? 0
+        const stored = isRecord(state.sessions[id]) ? state.sessions[id] : undefined
+        const last = finiteNumber(stored?.lastTime) ?? 0
+        if (!full && created < cutoff && last < cutoff) continue
+        let snapshot
+        try {
+          snapshot = await readSessionLog(record)
+        } catch {
+          continue
+        }
+        if (snapshot === undefined) continue
+        const inherited = Math.max(0, integerOf(snapshot.inheritedEventCount) ?? 0)
+        added += applyWebToolEntries(id, foldWebToolUsage(snapshot.events, inherited, billing))
+      }
+      if (full) {
+        state.webToolsBackfill = {
+          state: truncated ? 'partial' : 'done',
+          version: WEB_TOOL_BACKFILL_VERSION,
+          at: Date.now(),
+        }
+      }
+      if (added > 0) {
+        console.warn(`[dsh-usage-meter] web tool usage: added ${added} request record(s) from logs`)
+      }
+      state.updatedAt = Date.now()
+      markDirty()
     }
 
     /**
@@ -2357,6 +2825,9 @@ export function apply(ctx, rawConfig) {
         const stored = isRecord(state.days[key]) ? sanitizeTotals(state.days[key]) : emptyTotals()
         const missing = totalTokensOf(logged) - totalTokensOf(stored)
         if (missing <= Math.max(1_000, totalTokensOf(logged) * 0.001)) continue
+        // Tool fees are counted separately from token costs; keep the day's
+        // share when rebuilding the model-call bucket.
+        logged.toolCost = stored.toolCost
         state.days[key] = sanitizeTotals(logged)
         for (const field of BUCKET_FIELDS) {
           state.total[field] = Math.max(0,
@@ -2409,9 +2880,19 @@ export function apply(ctx, rawConfig) {
         // routes never wait on session-log reads.
         void ensureTitles()
         void ensureChatMeta()
-        void repairRecentDays()
-          .catch(() => {})
-          .then(() => reconcileAggregates())
+        void (async () => {
+          try {
+            await repairRecentDays()
+          } catch {
+            // A failed repair must not block the remaining post-bootstrap passes.
+          }
+          try {
+            await ensureWebTools()
+          } catch {
+            // The web-tool scan is best effort; totals stay usable without it.
+          }
+          reconcileAggregates()
+        })()
       }
     })()
     return () => {
@@ -2512,22 +2993,38 @@ export function apply(ctx, rawConfig) {
         return
       }
       const cached = turnCache.get(session)
-      let payload = cached !== undefined && Date.now() - cached.at < 1_500 ? cached.payload : undefined
+      let payload = cached !== undefined && Date.now() - cached.at < 30_000 ? cached.payload : undefined
       if (payload === undefined) {
-        const snapshot = await readSessionLog({ header: { id: session } })
-        const tail = liveEvents.get(session)
-        if (snapshot === undefined && tail === undefined) {
+        let pending = turnPending.get(session)
+        if (pending === undefined) {
+          const generation = turnGeneration.get(session) ?? 0
+          const task = (async () => {
+            const snapshot = await readSessionLog({ header: { id: session } })
+            const tail = liveEvents.get(session)
+            if (snapshot === undefined && tail === undefined) return undefined
+            const bySeq = new Map()
+            for (const event of Array.isArray(snapshot?.events) ? snapshot.events : []) {
+              bySeq.set(String(event?.seq), event)
+            }
+            for (const event of tail ?? []) bySeq.set(String(event?.seq), event)
+            const inherited = Math.max(0, integerOf(snapshot?.inheritedEventCount) ?? 0)
+            const next = foldTurnCosts([...bySeq.values()], inherited, config, undefined, webToolBillingOptions())
+            if ((turnGeneration.get(session) ?? 0) === generation) {
+              turnCache.set(session, { at: Date.now(), payload: next })
+            }
+            return next
+          })()
+          const pendingTask = task.finally(() => {
+            if (turnPending.get(session) === pendingTask) turnPending.delete(session)
+          })
+          turnPending.set(session, pendingTask)
+          pending = pendingTask
+        }
+        payload = await pending
+        if (payload === undefined) {
           sendJson(response, 404, { ok: false, error: 'session unavailable' })
           return
         }
-        const bySeq = new Map()
-        for (const event of Array.isArray(snapshot?.events) ? snapshot.events : []) {
-          bySeq.set(String(event?.seq), event)
-        }
-        for (const event of tail ?? []) bySeq.set(String(event?.seq), event)
-        const inherited = Math.max(0, integerOf(snapshot?.inheritedEventCount) ?? 0)
-        payload = foldTurnCosts([...bySeq.values()], inherited, config)
-        turnCache.set(session, { at: Date.now(), payload })
       }
       sendJson(response, 200, { ok: true, session, turns: payload.turns, messages: payload.messages })
     } catch (error) {
@@ -2604,6 +3101,7 @@ export const __internals = {
   createState,
   foldSessionChatMeta,
   foldDayTotals,
+  foldWebToolUsage,
   foldSessionTotals,
   foldTurnCosts,
   isPeak,
